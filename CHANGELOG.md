@@ -16,6 +16,7 @@ Fixes from a full audit of 0.1.1.
 - Refreshes about 5 seconds after the Mac wakes.
 - `accounts.json`: one bad entry no longer hides the others, `"enabled": "false"` works, labels are cut at 6 characters.
 - CI builds the app and checks the architectures and minimum macOS; actions are pinned by commit; Dependabot watches them.
+- `scripts/test-hang.sh` reproduces the hung-provider case against the real app.
 - Tests also run on macOS's own Python 3.9. New docs: troubleshooting, uninstall, first-open steps for macOS 15.
 
 ## [0.1.1] - 2026-11-27

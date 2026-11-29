@@ -7,7 +7,7 @@ import Foundation
 
 // Percent shown is REMAINING. Flip to true to show percent used instead.
 let showUsed = false
-let refreshSeconds: TimeInterval = 60
+let refreshSeconds: TimeInterval = Double(ProcessInfo.processInfo.environment["HEADROOM_REFRESH_SECONDS"] ?? "") ?? 60   // env override is for scripts/test-hang.sh
 
 // MARK: - Where the accounts and providers live
 
@@ -223,7 +223,7 @@ class Headroom: NSObject, NSApplicationDelegate {
     var refreshAgainForce = false
     var refreshAgain = false   // a refresh was asked for while one was running, so run once more when it ends
     var generation = 0   // bumped on every reload, so a refresh started before a reload runs again after it
-    let providerTimeout: TimeInterval = 20
+    let providerTimeout: TimeInterval = Double(ProcessInfo.processInfo.environment["HEADROOM_PROVIDER_TIMEOUT"] ?? "") ?? 20
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildItems()
@@ -366,27 +366,27 @@ class Headroom: NSObject, NSApplicationDelegate {
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
-            // A hung provider must not freeze the others. Read its output on another thread and wait only up to
-            // providerTimeout: a stuck child that keeps the pipe open can't block us, and output is capped at 1 MB.
+            // A hung provider must not freeze the others. Output arrives through a read handler (nothing blocks on
+            // the pipe), we wait only up to providerTimeout, and output is capped at 1 MB. On a timeout the handler is
+            // removed and the pipe is left to close when it is released: closing it under a live read can crash.
             var data = Data()
+            let lock = NSLock()
             let reader = pipe.fileHandleForReading
             let done = DispatchSemaphore(value: 0)
-            DispatchQueue.global().async {
-                while true {
-                    let chunk = reader.availableData
-                    if chunk.isEmpty { break }
-                    if data.count < 1_000_000 { data.append(chunk) }
-                }
-                done.signal()
+            reader.readabilityHandler = { h in
+                let chunk = h.availableData
+                if chunk.isEmpty { h.readabilityHandler = nil; done.signal(); return }
+                lock.lock(); if data.count < 1_000_000 { data.append(chunk) }; lock.unlock()
             }
             if done.wait(timeout: .now() + providerTimeout) == .timedOut {
+                reader.readabilityHandler = nil
                 process.terminate()
                 DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
-                try? reader.close()
                 return ["status": "error", "error": "provider took over \(Int(providerTimeout))s, stopped"]
             }
+            lock.lock(); let output = data; lock.unlock()
             process.waitUntilExit()
-            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { return json }
+            if let json = try? JSONSerialization.jsonObject(with: output) as? [String: Any] { return json }
             return ["status": "error", "error": "provider printed no JSON (exit \(process.terminationStatus))"]
         } catch {
             return ["status": "error", "error": "couldn't run python3: \(error.localizedDescription)"]
