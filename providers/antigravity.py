@@ -21,16 +21,18 @@ ICON = {"path": "/Applications/Antigravity.app/Contents/Resources/icon.icns", "s
 
 
 def env_token(pid):
-    out = subprocess.run(["ps", "eww", "-p", pid, "-o", "command="], capture_output=True, text=True).stdout
+    out = subprocess.run(["ps", "eww", "-p", pid, "-o", "command="], capture_output=True, text=True, timeout=5).stdout
     m = re.search(r"ANTIGRAVITY_SERVER_CSRF_TOKEN=(\S+)", out)
     return m.group(1) if m else None
 
 
-def user_status():
-    ps = subprocess.check_output(["ps", "-axo", "pid=,command="]).decode("utf-8", errors="ignore")
-    pid = csrf = None
+def candidates():
+    """Every running Antigravity language server as (pid, token). Other editors ship a server with the same
+    binary name, so the path must be inside Antigravity.app."""
+    ps = subprocess.check_output(["ps", "-axo", "pid=,command="], timeout=5).decode("utf-8", errors="ignore")
+    found = []
     for line in ps.splitlines():
-        if "bin/language_server" not in line:
+        if "Antigravity.app" not in line or "bin/language_server" not in line:
             continue
         m = re.match(r"\s*(\d+)\s", line)
         if not m:
@@ -38,18 +40,16 @@ def user_status():
         pid = m.group(1)
         # Older builds put the token on the command line; Antigravity 2.35+ passes it in the environment.
         t = re.search(r"--csrf_token\s+(\S+)", line)
-        csrf = t.group(1) if t else env_token(pid)
-        break
-    if not pid:
-        return None, "Antigravity isn't running"
-    if not csrf:
-        return None, "couldn't read the language server's CSRF token"
+        found.append((pid, t.group(1) if t else env_token(pid)))
+    return found
 
-    lsof = subprocess.run(["lsof", "-Pan", "-p", pid, "-i"], capture_output=True, text=True).stdout
+
+def ask_server(pid, csrf):
+    """GetUserStatus from one server: (status, None) or (None, why)."""
+    lsof = subprocess.run(["lsof", "-Pan", "-p", pid, "-i"], capture_output=True, text=True, timeout=5).stdout
     ports = re.findall(r":(\d+)\s+\(LISTEN\)", lsof)
     if not ports:
         return None, "no listening port for the language server"
-
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
@@ -67,6 +67,20 @@ def user_status():
     return None, "GetUserStatus RPC didn't answer"
 
 
+def user_status():
+    servers = candidates()
+    if not servers:
+        return None, "Antigravity isn't running"
+    why = "couldn't read the language server's CSRF token"
+    for pid, csrf in servers:
+        if not csrf:
+            continue
+        status, why = ask_server(pid, csrf)
+        if status is not None:
+            return status, None
+    return None, why
+
+
 def pools(configs):
     families = {}   # family -> [remaining pct, earliest reset]; dict keeps first-seen order
     for m in configs:
@@ -76,8 +90,11 @@ def pools(configs):
         family = label.split()[0]
         quota = m.get("quotaInfo") or {}
         rem = quota.get("remainingFraction")
-        pct = 100 if rem is None else int(round(rem * 100))   # no fraction = untouched pool
         reset = quota.get("resetTime")
+        # Protobuf JSON leaves out a field whose value is 0. A pool that has a reset time has been started, and
+        # full pools do send 1.0, so a missing fraction next to a reset time is read as empty. No reset time at all
+        # means a pool nobody has touched. (Inferred from the wire format; not yet seen on a live empty pool.)
+        pct = (0 if reset else 100) if rem is None else int(round(rem * 100))
         f = families.setdefault(family, [pct, reset])
         f[0] = min(f[0], pct)
         if reset and (not f[1] or reset < f[1]):

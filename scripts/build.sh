@@ -7,7 +7,15 @@ version="$(tr -d '[:space:]' < VERSION)"
 app="build/Headroom.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-swiftc -O app/main.swift -o "$app/Contents/MacOS/Headroom"
+# One universal binary (Apple Silicon and Intel) that runs on macOS 14 and later, whatever Mac and OS built it.
+mkdir -p build/tmp
+swiftc -O -target arm64-apple-macos14.0 app/main.swift -o build/tmp/Headroom-arm64
+swiftc -O -target x86_64-apple-macos14.0 app/main.swift -o build/tmp/Headroom-x86_64
+lipo -create build/tmp/Headroom-arm64 build/tmp/Headroom-x86_64 -output "$app/Contents/MacOS/Headroom"
+rm -rf build/tmp
+minos="$(vtool -show-build "$app/Contents/MacOS/Headroom" | awk '/minos/ {print $2}' | sort -u | tr '\n' ' ')"
+case "$minos" in "14.0 ") ;; *) echo "build: minimum macOS should be 14.0, got: $minos"; exit 1;; esac
+[ "$(lipo -archs "$app/Contents/MacOS/Headroom" | tr ' ' '\n' | sort | tr '\n' ' ')" = "arm64 x86_64 " ] || { echo "build: not universal"; exit 1; }
 cp -R providers "$app/Contents/Resources/providers"
 find "$app/Contents/Resources/providers" -name __pycache__ -prune -exec rm -rf {} +
 cp config/accounts.example.json "$app/Contents/Resources/accounts.example.json"

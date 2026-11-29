@@ -30,14 +30,17 @@ scripts/install.sh --login-item     # builds, installs to /Applications, starts 
 ```
 
 **First open:** releases are not yet signed with an Apple Developer ID, so macOS says it can't verify the app.
-Right-click `Headroom.app`, choose **Open**, then **Open** again. (Or: System Settings, Privacy & Security, "Open Anyway".)
-Building from source avoids the prompt. Start-at-login for a downloaded copy: System Settings, General, Login Items.
+- macOS 15 and later: open Headroom once, then System Settings, Privacy & Security, scroll down, **Open Anyway**.
+- macOS 14: right-click `Headroom.app`, choose **Open**, then **Open** again.
+
+Building from source avoids the prompt. Start at login for a downloaded copy: System Settings, General, Login Items.
 
 Keep Headroom in `/Applications`. On macOS 27, menu bar items from apps outside it get filed under the program path
 and menu bar managers (Thaw, Bartender) can lose them.
 
-**Requirements:** macOS 14 or later and `python3` (the providers are Python scripts). `python3` comes with the Xcode Command
-Line Tools: if `/usr/bin/python3` isn't there yet, run `xcode-select --install` once.
+**Requirements:** macOS 14 or later (Apple Silicon and Intel) and `python3` (the providers are Python scripts). `python3` comes with the Xcode Command
+Line Tools: if `/usr/bin/python3` isn't there yet, run `xcode-select --install` once. That is Python 3.9, so providers
+must run on 3.9.
 
 ## Setup
 
@@ -76,6 +79,18 @@ call to check for updates.
 Bar rows: `62% 3:40p` (resets within 20 h), `62% Wed` (within a week), `62% 22 Nov`. `off` = the source isn't running
 or signed out, `err` = it failed (reason in the dropdown), `~` before a number = that reading is old: the source refused the
 latest request, so Headroom is showing the last good one (the dropdown says so).
+
+## Uninstall
+
+```bash
+brew uninstall --cask --zap headroom-bar      # or drag Headroom.app to the Trash
+launchctl bootout gui/$(id -u)/io.github.jasherjoshuachan.headroom 2>/dev/null   # only if you used --login-item
+rm -f ~/Library/LaunchAgents/io.github.jasherjoshuachan.headroom.plist
+```
+
+`--zap` also removes `~/.config/headroom` (your accounts and providers) and `~/.cache/headroom`.
+
+Something shows `err` or looks wrong? See [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Add your own provider
 

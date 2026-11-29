@@ -59,18 +59,20 @@ func loadAccounts() -> [Account] {
     ensureConfig()
     let path = configDir + "/accounts.json"
     guard let data = FileManager.default.contents(atPath: path) else { accountsProblem = "can't read accounts.json"; return [] }
-    guard let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+    guard let any = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
         accountsProblem = "accounts.json isn't a JSON list of accounts"
         return []
     }
+    let list = any.compactMap { $0 as? [String: Any] }   // one bad entry shouldn't hide the rest
     var seen: [String: Int] = [:]
     return list.compactMap { entry in
         guard let p = entry["provider"] as? String, let l = entry["label"] as? String, !p.isEmpty, !l.isEmpty else { return nil }
         if entry["enabled"] as? Bool == false { return nil }
+        if let e = entry["enabled"] as? String, ["false", "no", "0", "off"].contains(e.lowercased()) { return nil }
         // Two entries with the same provider and label still get their own item.
         let n = seen["\(p)-\(l)", default: 0]
         seen["\(p)-\(l)"] = n + 1
-        return Account(provider: p, label: l, raw: entry, suffix: n == 0 ? "" : "#\(n + 1)")
+        return Account(provider: p, label: String(l.prefix(6)), raw: entry, suffix: n == 0 ? "" : "#\(n + 1)")   // long labels would push items off the bar
     }
 }
 
@@ -226,6 +228,10 @@ class Headroom: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildItems()
         timer = Timer.scheduledTimer(withTimeInterval: refreshSeconds, repeats: true) { [weak self] _ in self?.refresh() }
+        // After sleep the readings are old and the network takes a moment to return: refresh shortly after waking.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.refresh() }
+        }
     }
 
     func buildItems() {
@@ -360,14 +366,26 @@ class Headroom: NSObject, NSApplicationDelegate {
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
-            // A hung provider must not freeze the others: stop it after providerTimeout.
-            var timedOut = false
-            let killer = DispatchWorkItem { if process.isRunning { timedOut = true; process.terminate() } }
-            DispatchQueue.global().asyncAfter(deadline: .now() + providerTimeout, execute: killer)
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            // A hung provider must not freeze the others. Read its output on another thread and wait only up to
+            // providerTimeout: a stuck child that keeps the pipe open can't block us, and output is capped at 1 MB.
+            var data = Data()
+            let reader = pipe.fileHandleForReading
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                while true {
+                    let chunk = reader.availableData
+                    if chunk.isEmpty { break }
+                    if data.count < 1_000_000 { data.append(chunk) }
+                }
+                done.signal()
+            }
+            if done.wait(timeout: .now() + providerTimeout) == .timedOut {
+                process.terminate()
+                DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+                try? reader.close()
+                return ["status": "error", "error": "provider took over \(Int(providerTimeout))s, stopped"]
+            }
             process.waitUntilExit()
-            killer.cancel()
-            if timedOut { return ["status": "error", "error": "provider took over \(Int(providerTimeout))s, stopped"] }
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { return json }
             return ["status": "error", "error": "provider printed no JSON (exit \(process.terminationStatus))"]
         } catch {
@@ -405,7 +423,7 @@ class Headroom: NSObject, NSApplicationDelegate {
 
     func apply(_ r: [String: Any], to item: NSStatusItem, acct: Account) {
         let status = r["status"] as? String ?? "error"
-        let meters = (r["meters"] as? [[String: Any]]) ?? []
+        let meters = Array(((r["meters"] as? [[String: Any]]) ?? []).prefix(40))   // a runaway provider can't build a huge menu
         let hide = r["hide"] as? Bool ?? false
         if item.isVisible == hide { item.isVisible = !hide }
 

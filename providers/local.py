@@ -43,10 +43,10 @@ def listener_rss(port):
     """Resident memory (bytes) of whatever process listens on the port."""
     try:
         pids = subprocess.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
-                              capture_output=True, text=True).stdout.split()
+                              capture_output=True, text=True, timeout=5).stdout.split()
         total = 0
         for pid in set(pids):
-            rss = subprocess.run(["ps", "-o", "rss=", "-p", pid], capture_output=True, text=True).stdout.strip()
+            rss = subprocess.run(["ps", "-o", "rss=", "-p", pid], capture_output=True, text=True, timeout=5).stdout.strip()
             total += int(rss or 0) * 1024
         return total
     except Exception:
@@ -57,7 +57,7 @@ def under_pressure():
     """macOS memory pressure: 1 normal, 2 warning, 4 critical."""
     try:
         out = subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
-                             capture_output=True, text=True).stdout.strip()
+                             capture_output=True, text=True, timeout=5).stdout.strip()
         return int(out) >= 2
     except Exception:
         return False
