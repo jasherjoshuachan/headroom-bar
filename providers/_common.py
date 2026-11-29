@@ -59,9 +59,26 @@ def read_cache(name):
 
 
 def write_cache(name, result):
+    """Write to a temp file and rename, so a reader never sees half a file."""
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
-        with open(os.path.join(CACHE_DIR, name), "w") as f:
+        path = os.path.join(CACHE_DIR, name)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
             json.dump({"fetched_at": time.time(), "result": result}, f)
+        os.replace(tmp, path)
     except Exception:
         pass
+
+
+def parse_iso(text):
+    """Seconds since the epoch for an ISO time like 2026-11-16T07:40:00+00:00 or ...Z; None if it can't be read.
+    Works on the Python 3.9 that ships with macOS (fromisoformat there rejects "Z" and 6-digit fractions are fine)."""
+    if not text:
+        return None
+    try:
+        from datetime import datetime
+        t = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+        return t.timestamp()
+    except ValueError:
+        return None

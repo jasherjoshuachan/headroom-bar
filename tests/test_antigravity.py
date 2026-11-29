@@ -31,4 +31,12 @@ antigravity.subprocess.run = lambda *a, **k: R("/bin/language_server --x ANTIGRA
 assert antigravity.env_token("1") == "abc-123"
 antigravity.subprocess.run = lambda *a, **k: R("/bin/language_server --x HOME=/h")
 assert antigravity.env_token("1") is None
+# A pool with a reset time but no fraction has been started and is read as empty; with no reset time it is untouched.
+pools = antigravity.pools([model("Gemini a", None, "2026-12-01T00:00:00Z")])
+assert pools[0]["pct"] == 0, pools
+# Only language servers inside Antigravity.app count (other editors ship a server with the same name).
+antigravity.subprocess.check_output = lambda *a, **k: (
+    b"11 /Applications/Windsurf.app/Contents/Resources/bin/language_server --csrf_token aaa\n"
+    b"22 /Applications/Antigravity.app/Contents/Resources/bin/language_server --csrf_token bbb\n")
+assert antigravity.candidates() == [("22", "bbb")], antigravity.candidates()
 print("antigravity rules: ok")
