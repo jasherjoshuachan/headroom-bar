@@ -87,13 +87,14 @@ def meters(data):
 
 
 def cap_by_week(out):
-    """No window can have more left than the week: at 0% for the week you are locked out whatever the 5h row
-    or a per-model row says, so every other window shows the lower number (and the week's reset)."""
+    """At 0% for the week you are locked out whatever the 5h row or a per-model row says,
+    so every other window shows 0% (and the week's reset). When the week still has headroom,
+    each window keeps its own percentage and reset time."""
     week = next((m for m in out if m["name"] == "Week" and "pct" in m), None)
-    if week:
+    if week and week["pct"] == 0:
         for m in out:
-            if m is not week and "pct" in m and week["pct"] < m["pct"]:
-                m["pct"], m["reset"] = week["pct"], week["reset"]
+            if m is not week and "pct" in m:
+                m["pct"], m["reset"] = 0, week["reset"]
     return out
 
 

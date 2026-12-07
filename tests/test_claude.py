@@ -44,9 +44,15 @@ m = claude.meters({"five_hour": w(10.0), "seven_day": w(100.0),
                                "resets_at": "2026-12-01T00:00:00+00:00", "scope": {"model": {"display_name": "Opus"}}},
                               {"kind": "weekly_scoped", "is_active": False, "percent": 0, "scope": {"model": {"display_name": "Idle"}}}]})
 assert [(x["name"], x["pct"]) for x in m] == [("5h", 0), ("Week", 0), ("Week Opus", 0)], m
+# When the week still has headroom, 5h and per-model windows keep their own percentages and reset times.
+m = claude.meters({"five_hour": w(11.0, "2026-12-07T12:29:59+00:00"), "seven_day": w(18.0, "2026-12-12T22:59:59+00:00")})
+assert [(x["name"], x["pct"], x["reset"]) for x in m] == [
+    ("5h", 89, "2026-12-07T12:29:59+00:00"),
+    ("Week", 82, "2026-12-12T22:59:59+00:00"),
+], m
 m = claude.meters({"seven_day": w(40.0), "limits": [{"kind": "weekly_scoped", "is_active": True, "percent": 20,
                    "resets_at": "x", "scope": {"model": {"display_name": "Opus"}}}]})
-assert [(x["name"], x["pct"]) for x in m] == [("Week", 60), ("Week Opus", 60)], m   # 80% left on Opus, but the week has 60%
+assert [(x["name"], x["pct"]) for x in m] == [("Week", 60), ("Week Opus", 80)], m
 
 # get(): cache, force, stale, backoff, expiry and reset handling, with a throwaway cache folder and a fake API.
 import tempfile, time, urllib.error, email.message
